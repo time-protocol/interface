@@ -156,7 +156,7 @@ export function CreateLock() {
         <label className="block text-sm text-zinc-400 mb-1.5">ERC20 Token Address
           <button
             onClick={() => setCustomTokenAddress(!customTokenAddress)}
-            className="cursor-pointer text-xs bg-indigo-500/20 text-indigo-400 px-2.5 py-1 rounded-lg hover:bg-indigo-500/30 transition-colors"
+            className="ml-2 cursor-pointer text-xs bg-indigo-500/20 text-indigo-400 px-2.5 py-1 rounded-lg hover:bg-indigo-500/30 transition-colors"
           >
             {!customTokenAddress ? 'Custom' : 'Back'}
           </button></label>

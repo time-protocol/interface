@@ -1,15 +1,26 @@
 import { Navigate } from 'react-router-dom'
 import { CreateLock } from '../components/CreateLock'
 import { MyLocks } from '../components/MyLocks'
+import { Dashboard } from '../components/Dashboard'
+import { RequireWallet } from '../components/RequireWallet'
 
 export interface NavItem {
   path: string
   label: string
-  icon: JSX.Element
+  icon: React.ReactNode
 }
 
 /** Sidebar navigation entries — single source of truth for nav + routes. */
 export const navItems: NavItem[] = [
+  {
+    path: '/dashboard',
+    label: 'Dashboard',
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 2L2 22h20L12 2z" />
+      </svg>
+    ),
+  },
   {
     path: '/create',
     label: 'Create Lock',
@@ -35,7 +46,15 @@ export const navItems: NavItem[] = [
 
 /** Route definitions used by createBrowserRouter. */
 export const routeChildren = [
-  { index: true, element: <Navigate to="/create" replace /> },
-  { path: 'create', element: <CreateLock /> },
-  { path: 'locks', element: <MyLocks /> },
+  { index: true, element: <Navigate to="/dashboard" replace /> },
+  // Public routes
+  { path: 'dashboard', element: <Dashboard /> },
+  // Protected routes — require wallet connection
+  {
+    element: <RequireWallet />,
+    children: [
+      { path: 'create', element: <CreateLock /> },
+      { path: 'locks', element: <MyLocks /> },
+    ],
+  },
 ]

@@ -209,4 +209,135 @@ export function useRedeem() {
   return { redeem, hash, isPending, isConfirming, isSuccess, error }
 }
 
+// ── Protocol-wide stats (all locks, not user-specific) ──
+export interface LockRecord {
+  tokenId: bigint
+  token: Address
+  amount: bigint
+  createdAt: number
+  unlockTime: number
+  owner: Address | null
+  isActive: boolean
+}
+
+export function useProtocolStats() {
+  const { data: nextTokenId, isLoading: isLoadingNextId } = useNextTokenId()
+  const totalMinted = nextTokenId ? Number(nextTokenId) - 1 : 0
+
+  // Batch getLock for every token ID
+  const getLockCalls = Array.from({ length: totalMinted }, (_, i) => ({
+    address: TIMELOCK_ADDRESS as Address,
+    abi: TIMELOCK_ABI,
+    functionName: 'getLock' as const,
+    args: [BigInt(i + 1)] as const,
+  }))
+
+  const { data: lockResults, isLoading: isLoadingLocks } = useReadContracts({
+    contracts: getLockCalls,
+    query: { enabled: totalMinted > 0 },
+  })
+
+  // Batch ownerOf for every token ID (reverts for burned tokens → status:'failure')
+  const ownerOfCalls = Array.from({ length: totalMinted }, (_, i) => ({
+    address: TIMELOCK_ADDRESS as Address,
+    abi: TIMELOCK_ABI,
+    functionName: 'ownerOf' as const,
+    args: [BigInt(i + 1)] as const,
+  }))
+
+  const { data: ownerResults, isLoading: isLoadingOwners } = useReadContracts({
+    contracts: ownerOfCalls,
+    query: { enabled: totalMinted > 0 },
+  })
+
+  // Build lock records
+  const locks: LockRecord[] = []
+  if (lockResults && ownerResults) {
+    for (let i = 0; i < totalMinted; i++) {
+      const lr = lockResults[i]
+      const or = ownerResults[i]
+      if (lr?.status !== 'success') continue
+
+      const [token, amount, createdAt, unlockTime] = lr.result as [Address, bigint, number, number]
+      const owner = or?.status === 'success' ? (or.result as Address) : null
+      const isActive = amount > BigInt(0) && owner !== null
+
+      locks.push({
+        tokenId: BigInt(i + 1),
+        token,
+        amount,
+        createdAt,
+        unlockTime,
+        owner,
+        isActive,
+      })
+    }
+  }
+
+  // Unique token addresses used in locks
+  const uniqueTokens = [...new Set(locks.filter((l) => l.isActive).map((l) => l.token))]
+
+  // Batch symbol + decimals for each unique token
+  const tokenInfoCalls = uniqueTokens.flatMap((addr) => [
+    { address: addr, abi: ERC20_ABI, functionName: 'symbol' as const },
+    { address: addr, abi: ERC20_ABI, functionName: 'decimals' as const },
+  ])
+
+  const { data: tokenInfoResults, isLoading: isLoadingTokenInfo } = useReadContracts({
+    contracts: tokenInfoCalls,
+    query: { enabled: uniqueTokens.length > 0 },
+  })
+
+  // Map token address → { symbol, decimals }
+  const tokenMeta: Record<string, { symbol: string; decimals: number }> = {}
+  if (tokenInfoResults) {
+    uniqueTokens.forEach((addr, idx) => {
+      const symRes = tokenInfoResults[idx * 2]
+      const decRes = tokenInfoResults[idx * 2 + 1]
+      tokenMeta[addr.toLowerCase()] = {
+        symbol: symRes?.status === 'success' ? (symRes.result as string) : addr.slice(0, 6),
+        decimals: decRes?.status === 'success' ? (decRes.result as number) : 18,
+      }
+    })
+  }
+
+  // ── Computed stats ──
+  const activeLocks = locks.filter((l) => l.isActive)
+  const redeemedCount = totalMinted - activeLocks.length
+
+  // Unique holders
+  const uniqueHolders = new Set(activeLocks.map((l) => l.owner!.toLowerCase())).size
+
+  // TVL per token
+  const tvlByToken: Record<string, { symbol: string; decimals: number; total: bigint }> = {}
+  for (const l of activeLocks) {
+    const key = l.token.toLowerCase()
+    if (!tvlByToken[key]) {
+      const meta = tokenMeta[key] ?? { symbol: l.token.slice(0, 6), decimals: 18 }
+      tvlByToken[key] = { ...meta, total: BigInt(0) }
+    }
+    tvlByToken[key].total += l.amount
+  }
+
+  // Average lock duration (seconds) across ALL created locks (active + redeemed history)
+  const allWithDuration = locks.filter((l) => l.createdAt > 0 && l.unlockTime > l.createdAt)
+  const avgLockDuration =
+    allWithDuration.length > 0
+      ? allWithDuration.reduce((sum, l) => sum + (l.unlockTime - l.createdAt), 0) / allWithDuration.length
+      : 0
+
+  return {
+    totalMinted,
+    activeCount: activeLocks.length,
+    redeemedCount,
+    uniqueHolders,
+    tvlByToken,
+    avgLockDuration,
+    locks,
+    activeLocks,
+    tokenMeta,
+    isLoading: isLoadingNextId || isLoadingLocks || isLoadingOwners || isLoadingTokenInfo,
+  }
+}
+
 export { parseUnits, formatUnits }
